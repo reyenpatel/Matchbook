@@ -1,7 +1,10 @@
 # Networking: wire protocol, POSIX sockets, poll() event loop, order-entry gateway.
 add_library(matchbook_net STATIC
+  book_builder.cpp
   client.cpp
   gateway.cpp
+  market_data.cpp
+  md_publisher.cpp
   poller.cpp
   protocol.cpp
   socket.cpp)

@@ -139,4 +139,65 @@ The seller receives `Fill{price=100, qty=4, leaves=0, sell, maker}`. The remaini
 
 ## Market data
 
-_Documented in Milestone 10._
+A one-way UDP feed of **level-2 incremental updates** and **trades** for every symbol.
+Default destination: multicast group `239.255.0.1`, port `30001`, sent on the loopback
+interface with TTL 0 (it never leaves the machine). Any non-multicast address (for example
+`127.0.0.1`) is sent as plain unicast, which is useful where multicast is unavailable.
+Code: [`market_data.hpp`](../include/matchbook/market_data.hpp),
+[`md_publisher.cpp`](../src/net/md_publisher.cpp), [`book_builder.cpp`](../src/net/book_builder.cpp).
+
+### Packet (one UDP datagram)
+
+| Offset | Size | Field |
+|-------:|-----:|-------|
+| 0 | 2 | length (whole datagram) |
+| 2 | 1 | message count (1 to 40) |
+| 3 | 1 | version (`1`) |
+| 4 | 4 | padding |
+| 8 | 8 | sequence number of the first message |
+
+followed by `count` messages of 32 bytes. Message *i* has sequence number `first_seq + i`.
+At most 40 messages per packet keeps a datagram at 1,296 bytes, under a typical 1,500-byte
+Ethernet MTU, so it is never fragmented.
+
+### Message (32 bytes)
+
+| Offset | Size | Field |
+|-------:|-----:|-------|
+| 0 | 1 | type |
+| 1 | 1 | side (0 buy, 1 sell; for trades, the aggressor's side) |
+| 2 | 2 | padding |
+| 4 | 4 | symbol |
+| 8 | 8 | price |
+| 16 | 8 | quantity |
+| 24 | 8 | padding |
+
+| Type | Name | Meaning |
+|-----:|------|---------|
+| 1 | LevelUpdate | The aggregate quantity at (symbol, side, price) is now `quantity`. 0 means the level is gone. |
+| 2 | Trade | `quantity` traded at `price`. Anonymous: no order ids. |
+| 3 | SnapshotBegin | A full snapshot of `symbol` follows. `quantity` = number of levels. |
+| 4 | SnapshotLevel | One level of the snapshot. |
+| 5 | SnapshotEnd | The snapshot is complete. |
+| 6 | Heartbeat | No data. Sent when idle so gaps are noticed even without traffic. |
+
+### Sequencing, gaps and recovery
+
+- Every message gets the next sequence number, so the stream is totally ordered.
+- UDP can drop or reorder packets. A subscriber tracks the next expected sequence number:
+  - `first_seq` equal to expected: apply.
+  - `first_seq` lower: a duplicate or late packet; ignore it.
+  - `first_seq` higher: **gap**. Some updates were lost, so every book's state is unknown.
+    The subscriber marks all books stale and ignores incremental updates for them.
+- The publisher keeps its own level-2 view of every book (built from the same updates it
+  sends) and sends a full snapshot per symbol **in the same sequenced stream** every second
+  by default (`--snapshot-ms`). Because the snapshot sits at a precise point in the sequence,
+  applying it and then the updates after it rebuilds the exact book, with no race between a
+  separate snapshot channel and the live feed.
+- A subscriber that starts late does the same: it ignores updates until the first snapshot.
+
+### Batching
+
+The publisher packs messages into the current packet and sends it when it is full (40
+messages) or when the publisher's input queue runs dry (the end of a burst). Under load
+this sends up to 40 updates per `send()` system call instead of one.

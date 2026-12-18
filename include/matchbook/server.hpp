@@ -1,8 +1,7 @@
 #pragma once
 
-// Server: wires the gateway, the matching engine and (from Milestone 10) the
-// market data publisher together, either on one thread or on separate threads
-// connected by SPSC ring buffers.
+// Server: wires the gateway, the matching engine and the market data publisher
+// together, either on one thread or on three threads connected by SPSC ring buffers.
 
 #include <cstdint>
 #include <memory>
@@ -20,6 +19,14 @@ struct ServerOptions {
   /// true: gateway and matching engine on separate threads joined by ring buffers.
   /// false: everything on one thread (simpler; useful as a latency baseline).
   bool threaded = true;
+
+  /// Market data feed. A multicast group (224.0.0.0/4) is sent on the loopback
+  /// interface; any other address is plain UDP unicast (e.g. 127.0.0.1).
+  bool market_data = true;
+  std::string md_group = "239.255.0.1";
+  std::uint16_t md_port = 30001;
+  /// How often a full book snapshot is sent in the feed (for late joiners and gap recovery).
+  std::uint32_t snapshot_interval_ms = 1000;
 };
 
 class Server {

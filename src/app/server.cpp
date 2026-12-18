@@ -1,12 +1,14 @@
 #include "matchbook/server.hpp"
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <thread>
 #include <vector>
 
 #include "matchbook/matching_engine.hpp"
+#include "matchbook/md_publisher.hpp"
 #include "matchbook/net/gateway.hpp"
 #include "matchbook/net/socket.hpp"
 #include "matchbook/order_book.hpp"
@@ -38,6 +40,19 @@ void add_symbols(Engine& engine, const ServerOptions& o) {
   }
 }
 
+std::unique_ptr<MdPublisher> make_publisher(const ServerOptions& o) {
+  if (!o.market_data) {
+    return nullptr;
+  }
+  return std::make_unique<MdPublisher>(o.md_group, o.md_port,
+                                       std::chrono::milliseconds(o.snapshot_interval_ms));
+}
+
+/// True for events that go on the market data feed.
+bool is_market_data_event(const Event& e) {
+  return e.type == EventType::kLevelUpdate || e.type == EventType::kTrade;
+}
+
 /// True for events that answer a specific order (sent back over order entry).
 bool is_order_entry_event(const Event& e) {
   switch (e.type) {
@@ -58,7 +73,8 @@ bool is_order_entry_event(const Event& e) {
 // events straight back to clients.
 class InlineServer final : public Server::Impl, public net::CommandSink {
  public:
-  explicit InlineServer(const ServerOptions& o) : gateway_(o.port, o.loopback_only, *this) {
+  explicit InlineServer(const ServerOptions& o)
+      : gateway_(o.port, o.loopback_only, *this), publisher_(make_publisher(o)) {
     add_symbols(engine_, o);
     events_.reserve(1024);
   }
@@ -76,35 +92,47 @@ class InlineServer final : public Server::Impl, public net::CommandSink {
       if (is_order_entry_event(e)) {
         gateway_.deliver(e);
       }
+      if (publisher_ && is_market_data_event(e)) {
+        publisher_->on_event(e);
+      }
     }
   }
 
   void run() override {
     while (!stop_requested.load(std::memory_order_acquire)) {
       gateway_.poll_once(5);
+      if (publisher_) {
+        publisher_->flush();  // one datagram per poll iteration, not per event
+        publisher_->tick(std::chrono::steady_clock::now());
+      }
     }
   }
 
  private:
   Engine engine_;
   net::Gateway gateway_;
+  std::unique_ptr<MdPublisher> publisher_;
   std::vector<Event> events_;
 };
 
 // ---- Multi-threaded ----------------------------------------------------------
 //
 //   gateway thread ──cmd ring──> matching thread ──response ring──> gateway thread
+//                                       └──────market data ring──> publisher thread
 //
-// The gateway thread owns every socket, so only it reads and writes them. The
-// matching thread owns the engine. They share nothing except the two SPSC rings
-// and a "gateway is asleep" flag used to wake it through a pipe.
+// The gateway thread owns every TCP socket, so only it reads and writes them.
+// The matching thread owns the engine. The publisher thread owns the UDP socket
+// and its level-2 view. They share nothing except the SPSC rings and a
+// "gateway is asleep" flag used to wake it through a pipe.
 class ThreadedServer final : public Server::Impl, public net::CommandSink {
  public:
   explicit ThreadedServer(const ServerOptions& o)
       : gateway_(o.port, o.loopback_only, *this),
         wake_(net::make_pipe()),
         commands_(std::make_unique<CommandRing>()),
-        responses_(std::make_unique<EventRing>()) {
+        responses_(std::make_unique<EventRing>()),
+        md_events_(std::make_unique<EventRing>()),
+        publisher_(make_publisher(o)) {
     add_symbols(engine_, o);
     gateway_.add_wakeup_fd(wake_.read_end.get());
   }
@@ -123,6 +151,10 @@ class ThreadedServer final : public Server::Impl, public net::CommandSink {
 
   void run() override {
     std::thread matcher([this] { matching_loop(); });
+    std::thread publisher;
+    if (publisher_) {
+      publisher = std::thread([this] { publisher_loop(); });
+    }
     while (!stop_requested.load(std::memory_order_acquire)) {
       const bool worked = drain_responses() > 0;
       gateway_.flush();
@@ -142,6 +174,9 @@ class ThreadedServer final : public Server::Impl, public net::CommandSink {
       gateway_sleeping_.store(false, std::memory_order_relaxed);
     }
     matcher.join();
+    if (publisher.joinable()) {
+      publisher.join();
+    }
     drain_responses();
     gateway_.flush();
   }
@@ -186,13 +221,42 @@ class ThreadedServer final : public Server::Impl, public net::CommandSink {
         if (is_order_entry_event(e)) {
           push_response(e);
         }
+        if (publisher_ && is_market_data_event(e)) {
+          // Publisher is behind: apply backpressure (but never block shutdown).
+          while (!md_events_->try_push(e) && !stop_requested.load(std::memory_order_acquire)) {
+            std::this_thread::yield();
+          }
+        }
       }
       wake_gateway();
     }
   }
 
+  // Publisher thread: drain market data events, batch them into datagrams, and
+  // send a packet whenever the ring runs dry (end of a burst) or a packet fills.
+  void publisher_loop() {
+    Event e{};
+    unsigned idle_spins = 0;
+    while (!stop_requested.load(std::memory_order_acquire)) {
+      if (md_events_->try_pop(e)) {
+        idle_spins = 0;
+        publisher_->on_event(e);
+        continue;
+      }
+      publisher_->flush();
+      publisher_->tick(std::chrono::steady_clock::now());
+      if (++idle_spins > 256) {
+        std::this_thread::sleep_for(std::chrono::microseconds(50));
+      }
+    }
+    while (md_events_->try_pop(e)) {
+      publisher_->on_event(e);
+    }
+    publisher_->flush();
+  }
+
   void push_response(const Event& e) {
-    while (!responses_->try_push(e)) {
+    while (!responses_->try_push(e) && !stop_requested.load(std::memory_order_acquire)) {
       wake_gateway();
       std::this_thread::yield();
     }
@@ -210,6 +274,8 @@ class ThreadedServer final : public Server::Impl, public net::CommandSink {
   net::Pipe wake_;
   std::unique_ptr<CommandRing> commands_;
   std::unique_ptr<EventRing> responses_;
+  std::unique_ptr<EventRing> md_events_;
+  std::unique_ptr<MdPublisher> publisher_;  // touched only by the publisher thread
   alignas(kCacheLineSize) std::atomic<bool> gateway_sleeping_{false};
 };
 

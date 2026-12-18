@@ -27,6 +27,7 @@ class ServerFixture : public ::testing::TestWithParam<bool> {
     o.symbols = 2;
     o.symbol_config = SymbolConfig{1, 10'000, 1024};
     o.threaded = GetParam();
+    o.market_data = false;
     server_ = std::make_unique<Server>(o);
     thread_ = std::thread([this] { server_->run(); });
   }
