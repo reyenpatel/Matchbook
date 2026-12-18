@@ -1,0 +1,268 @@
+#pragma once
+
+// OrderBook: one symbol's limit order book.
+//
+// The book is a template over a Config that picks its three building blocks:
+//   Config::Levels<Side>  price-level index per side (std::map or array ladder)
+//   Config::Index         order-id -> Order* index (std::unordered_map or open addressing)
+//   Config::Allocator     where Order objects come from (new/delete or a pool)
+// This lets benchmarks and tests compare implementations with identical logic.
+//
+// The book does no I/O, uses no threads and never reads a clock. Time priority
+// comes from arrival order alone, so the same commands always give the same events.
+
+#include <cstddef>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "matchbook/allocator.hpp"
+#include "matchbook/events.hpp"
+#include "matchbook/map_levels.hpp"
+#include "matchbook/order.hpp"
+#include "matchbook/order_index.hpp"
+#include "matchbook/types.hpp"
+
+namespace matchbook {
+
+/// Baseline: std::map levels, std::unordered_map index, heap allocation.
+struct BaselineConfig {
+  template <Side S>
+  using Levels = MapLevels<S>;
+  using Index = StdOrderIndex;
+  using Allocator = HeapAllocator;
+};
+
+template <class Config>
+class OrderBook {
+ public:
+  using Bids = typename Config::template Levels<Side::kBuy>;
+  using Asks = typename Config::template Levels<Side::kSell>;
+  using Index = typename Config::Index;
+  using Allocator = typename Config::Allocator;
+
+  OrderBook(SymbolId symbol, SymbolConfig config)
+      : symbol_(symbol), config_(config), bids_(config), asks_(config) {}
+
+  OrderBook(const OrderBook&) = delete;
+  OrderBook& operator=(const OrderBook&) = delete;
+  OrderBook(OrderBook&&) = delete;
+  OrderBook& operator=(OrderBook&&) = delete;
+
+  ~OrderBook() {
+    index_.for_each([this](OrderId /*id*/, Order* o) { allocator_.deallocate(o); });
+  }
+
+  /// Applies one command and appends the resulting events to `out`.
+  void process(const Command& cmd, std::vector<Event>& out) {
+    const Top before = top();
+    switch (cmd.type) {
+      case CommandType::kNew:
+        add_order(cmd, out);
+        break;
+      default:
+        out.push_back(events::rejected(symbol_, cmd.order_id, RejectReason::kInvalidCommand));
+        break;
+    }
+    emit_top_if_changed(before, out);
+  }
+
+  // ---- Queries -------------------------------------------------------------
+
+  [[nodiscard]] SymbolId symbol() const noexcept { return symbol_; }
+  [[nodiscard]] const SymbolConfig& config() const noexcept { return config_; }
+
+  [[nodiscard]] std::optional<LevelView> best_bid() const noexcept {
+    const PriceLevel* l = bids_.best();
+    return l == nullptr ? std::nullopt : std::optional<LevelView>(l->view());
+  }
+  [[nodiscard]] std::optional<LevelView> best_ask() const noexcept {
+    const PriceLevel* l = asks_.best();
+    return l == nullptr ? std::nullopt : std::optional<LevelView>(l->view());
+  }
+
+  /// Up to `max_levels` aggregated levels on one side, best first.
+  [[nodiscard]] std::vector<LevelView> depth(Side side, std::size_t max_levels) const {
+    std::vector<LevelView> result;
+    auto collect = [&](const PriceLevel& l) {
+      if (result.size() >= max_levels) {
+        return false;
+      }
+      result.push_back(l.view());
+      return true;
+    };
+    if (side == Side::kBuy) {
+      bids_.for_each(collect);
+    } else {
+      asks_.for_each(collect);
+    }
+    return result;
+  }
+
+  [[nodiscard]] std::size_t order_count() const noexcept { return index_.size(); }
+  [[nodiscard]] const Order* find(OrderId id) const noexcept { return index_.find(id); }
+
+  /// Checks the book's structural invariants. Slow: for tests and debug builds.
+  /// Returns false and describes the first violation in `why` if one is found.
+  ///   - the book is not crossed (best bid < best ask)
+  ///   - levels are non-empty and strictly ordered best to worst
+  ///   - each level's aggregate quantity and count equal the sum over its orders
+  ///   - every order in a level is in the index, and the index holds nothing else
+  [[nodiscard]] bool check_invariants(std::string* why = nullptr) const {
+    std::string err;
+    const PriceLevel* bb = bids_.best();
+    const PriceLevel* ba = asks_.best();
+    std::size_t orders_seen = 0;
+    if (bb != nullptr && ba != nullptr && bb->price >= ba->price) {
+      err = "book is crossed: bid " + std::to_string(bb->price) + " >= ask " +
+            std::to_string(ba->price);
+    } else if (check_side(bids_, Side::kBuy, orders_seen, err) &&
+               check_side(asks_, Side::kSell, orders_seen, err) && orders_seen != index_.size()) {
+      err = "index has " + std::to_string(index_.size()) + " orders but levels hold " +
+            std::to_string(orders_seen);
+    }
+    if (err.empty()) {
+      return true;
+    }
+    if (why != nullptr) {
+      *why = std::move(err);
+    }
+    return false;
+  }
+
+ private:
+  struct Top {
+    Price bid_price = 0;
+    std::uint64_t bid_qty = 0;
+    Price ask_price = 0;
+    std::uint64_t ask_qty = 0;
+    bool operator==(const Top&) const = default;
+  };
+
+  template <class Levels>
+  bool check_side(const Levels& levels, Side side, std::size_t& orders_seen,
+                  std::string& err) const {
+    std::optional<Price> prev;
+    levels.for_each([&](const PriceLevel& l) {
+      if (prev && (side == Side::kBuy ? l.price >= *prev : l.price <= *prev)) {
+        err = "levels out of order at " + std::to_string(l.price);
+        return false;
+      }
+      prev = l.price;
+      return check_level(l, side, orders_seen, err);
+    });
+    return err.empty();
+  }
+
+  bool check_level(const PriceLevel& l, Side side, std::size_t& orders_seen,
+                   std::string& err) const {
+    if (l.empty()) {
+      err = "empty level at " + std::to_string(l.price);
+      return false;
+    }
+    std::uint64_t sum = 0;
+    std::uint32_t count = 0;
+    const Order* last = nullptr;
+    for (const Order* o = l.head; o != nullptr; o = o->next) {
+      if (o->prev != last || o->level != &l || o->price != l.price || o->side != side ||
+          o->remaining == 0 || index_.find(o->id) != o) {
+        err = "bad order " + std::to_string(o->id) + " at level " + std::to_string(l.price);
+        return false;
+      }
+      sum += o->remaining;
+      ++count;
+      last = o;
+    }
+    if (last != l.tail || sum != l.total_quantity || count != l.order_count) {
+      err = "level aggregate mismatch at " + std::to_string(l.price);
+      return false;
+    }
+    orders_seen += count;
+    return true;
+  }
+
+  [[nodiscard]] Top top() const noexcept {
+    Top t;
+    if (const PriceLevel* b = bids_.best(); b != nullptr) {
+      t.bid_price = b->price;
+      t.bid_qty = b->total_quantity;
+    }
+    if (const PriceLevel* a = asks_.best(); a != nullptr) {
+      t.ask_price = a->price;
+      t.ask_qty = a->total_quantity;
+    }
+    return t;
+  }
+
+  void emit_top_if_changed(const Top& before, std::vector<Event>& out) const {
+    const Top after = top();
+    if (after != before) {
+      out.push_back(events::top_of_book(symbol_, {after.bid_price, after.bid_qty, 0},
+                                        {after.ask_price, after.ask_qty, 0}));
+    }
+  }
+
+  [[nodiscard]] bool price_in_range(Price p) const noexcept {
+    return p >= config_.min_price && p <= config_.max_price;
+  }
+
+  /// Validation shared by new orders. Returns kNone if the command is valid.
+  [[nodiscard]] RejectReason validate_new(const Command& cmd) const noexcept {
+    if (cmd.order_id == 0) {
+      return RejectReason::kInvalidOrderId;
+    }
+    if (cmd.quantity == 0) {
+      return RejectReason::kZeroQuantity;
+    }
+    if (cmd.side != Side::kBuy && cmd.side != Side::kSell) {
+      return RejectReason::kInvalidCommand;
+    }
+    if (cmd.order_type != OrderType::kLimit && cmd.order_type != OrderType::kMarket) {
+      return RejectReason::kInvalidCommand;
+    }
+    if (cmd.tif != TimeInForce::kGtc && cmd.tif != TimeInForce::kIoc &&
+        cmd.tif != TimeInForce::kFok) {
+      return RejectReason::kInvalidCommand;
+    }
+    if (cmd.order_type == OrderType::kLimit && !price_in_range(cmd.price)) {
+      return RejectReason::kPriceOutOfRange;
+    }
+    if (index_.find(cmd.order_id) != nullptr) {
+      return RejectReason::kDuplicateOrderId;
+    }
+    return RejectReason::kNone;
+  }
+
+  void add_order(const Command& cmd, std::vector<Event>& out) {
+    if (const RejectReason r = validate_new(cmd); r != RejectReason::kNone) {
+      out.push_back(events::rejected(symbol_, cmd.order_id, r));
+      return;
+    }
+    out.push_back(events::accepted(symbol_, cmd.order_id, cmd.side, cmd.price, cmd.quantity));
+    rest(cmd.order_id, cmd.side, cmd.price, cmd.quantity, out);
+  }
+
+  /// Places a (remaining) limit order at the back of its price level.
+  void rest(OrderId id, Side side, Price price, Quantity qty, std::vector<Event>& out) {
+    Order* o = allocator_.allocate();
+    o->id = id;
+    o->side = side;
+    o->price = price;
+    o->remaining = qty;
+    PriceLevel& level =
+        side == Side::kBuy ? bids_.get_or_create(price) : asks_.get_or_create(price);
+    level.push_back(o);
+    index_.insert(id, o);
+    out.push_back(events::level_update(symbol_, side, price, level.total_quantity));
+  }
+
+  SymbolId symbol_;
+  SymbolConfig config_;
+  Bids bids_;
+  Asks asks_;
+  Index index_;
+  Allocator allocator_;
+};
+
+}  // namespace matchbook

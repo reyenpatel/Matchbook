@@ -5,6 +5,7 @@ configure_file(
   @ONLY)
 
 add_library(matchbook_core STATIC
+  order_book.cpp
   version.cpp)
 add_library(matchbook::core ALIAS matchbook_core)
 
