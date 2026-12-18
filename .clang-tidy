@@ -22,7 +22,12 @@ Checks: >
   -misc-include-cleaner,
   -misc-non-private-member-variables-in-classes,
   -modernize-use-trailing-return-type,
-  -readability-identifier-length
+  -readability-identifier-length,
+  -cppcoreguidelines-pro-type-vararg,
+  -cert-err33-c,
+  -concurrency-mt-unsafe,
+  -cppcoreguidelines-avoid-const-or-ref-data-members,
+  -cppcoreguidelines-pro-type-reinterpret-cast
 
 # Reasons for the exclusions above:
 #   easily-swappable-parameters: (price, quantity) style signatures are everywhere.
@@ -33,6 +38,11 @@ Checks: >
 #   non-private-member-variables: plain structs (Order, events) are intentional.
 #   use-trailing-return-type: style preference, not a correctness issue.
 #   identifier-length: short names like `id` and `px` are idiomatic here.
+#   pro-type-vararg: printf and fcntl are C varargs functions; we use them deliberately.
+#   cert-err33-c: ignoring the return of printf/fputs for diagnostics is fine.
+#   concurrency-mt-unsafe: flags std::exit and signal in single-threaded main().
+#   avoid-const-or-ref-data-members: reference members to non-owned collaborators are intended.
+#   pro-type-reinterpret-cast: the sockets API requires sockaddr casts.
 
 WarningsAsErrors: '*'
 HeaderFilterRegex: '.*/include/matchbook/.*'
