@@ -72,7 +72,18 @@ class OrderBook {
   using Allocator = typename Config::Allocator;
 
   OrderBook(SymbolId symbol, SymbolConfig config)
-      : symbol_(symbol), config_(config), bids_(config), asks_(config) {}
+      : symbol_(symbol), config_(config), bids_(config), asks_(config) {
+    // Pre-size containers that support it, so growth (rehashing, new pool
+    // chunks) happens at startup instead of on the hot path.
+    if (config.expected_orders != 0) {
+      if constexpr (requires(Index& i) { i.reserve(config.expected_orders); }) {
+        index_.reserve(config.expected_orders);
+      }
+      if constexpr (requires(Allocator& a) { a.reserve(config.expected_orders); }) {
+        allocator_.reserve(config.expected_orders);
+      }
+    }
+  }
 
   OrderBook(const OrderBook&) = delete;
   OrderBook& operator=(const OrderBook&) = delete;

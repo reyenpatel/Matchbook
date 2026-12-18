@@ -21,7 +21,7 @@ namespace matchbook {
 namespace {
 
 constexpr std::size_t kBatch = 1U << 14U;  // commands timed per iteration
-constexpr SymbolConfig kBenchSymbol{1, 200'000};
+constexpr SymbolConfig kBenchSymbol{1, 200'000, 1U << 15U};
 constexpr Price kMid = 100'000;
 
 Command limit(OrderId id, Side side, Price price, Quantity qty) {

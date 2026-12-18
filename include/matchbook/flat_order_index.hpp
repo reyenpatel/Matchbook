@@ -71,6 +71,14 @@ class FlatOrderIndex {
 
   [[nodiscard]] std::size_t size() const noexcept { return size_; }
 
+  /// Grows the table so `n` entries fit without rehashing.
+  void reserve(std::size_t n) {
+    const std::size_t want = std::bit_ceil(n * 2);
+    if (want > slots_.size()) {
+      rehash(want);
+    }
+  }
+
   template <class Fn>
   void for_each(Fn fn) const {
     for (const Slot& s : slots_) {

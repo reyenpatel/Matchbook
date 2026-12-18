@@ -3,6 +3,7 @@
 // Core value types shared by every part of matchbook: prices, quantities, the
 // commands the engine accepts, and the events it produces.
 
+#include <cstddef>
 #include <cstdint>
 
 namespace matchbook {
@@ -108,6 +109,8 @@ static_assert(sizeof(Event) == 64, "Event should fill exactly one 64-byte cache 
 struct SymbolConfig {
   Price min_price = 1;        ///< Lowest valid limit price, in ticks.
   Price max_price = 100'000;  ///< Highest valid limit price, in ticks.
+  /// Live orders to pre-size the order index and pool for at startup (0 = grow on demand).
+  std::size_t expected_orders = 0;
 };
 
 /// A read-only view of one aggregated price level.

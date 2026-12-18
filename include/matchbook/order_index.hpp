@@ -20,6 +20,7 @@ class StdOrderIndex {
   void insert(OrderId id, Order* order) { map_.emplace(id, order); }
   void erase(OrderId id) noexcept { map_.erase(id); }
   [[nodiscard]] std::size_t size() const noexcept { return map_.size(); }
+  void reserve(std::size_t n) { map_.reserve(n); }
 
   template <class Fn>
   void for_each(Fn fn) const {
