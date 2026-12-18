@@ -6,11 +6,14 @@ add_executable(matchbook_tests
   matching_test.cpp
   cancel_modify_test.cpp
   fuzz_test.cpp
-  containers_test.cpp)
+  containers_test.cpp
+  protocol_test.cpp
+  e2e_test.cpp)
 
 target_link_libraries(matchbook_tests
   PRIVATE
     matchbook::core
+    matchbook::server
     matchbook::warnings
     GTest::gtest_main)
 

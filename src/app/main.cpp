@@ -1,0 +1,81 @@
+// matchbook_server: the order book server.
+//
+//   matchbook_server [--port 9000] [--symbols 4] [--min-price 1] [--max-price 100000]
+//                    [--any-interface]
+
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <exception>
+#include <string>
+
+#include "matchbook/net/socket.hpp"
+#include "matchbook/server.hpp"
+
+namespace {
+
+// A signal handler can only reach the server through a global.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+matchbook::Server* g_server = nullptr;
+
+extern "C" void on_signal(int /*sig*/) {
+  if (g_server != nullptr) {
+    g_server->stop();
+  }
+}
+
+void usage() {
+  std::fputs(
+      "usage: matchbook_server [--port N] [--symbols N] [--min-price P] [--max-price P]\n"
+      "                        [--any-interface]\n",
+      stderr);
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  matchbook::ServerOptions opt;
+  for (int i = 1; i < argc; ++i) {
+    const std::string arg = argv[i];
+    auto value = [&]() -> long long {
+      if (i + 1 >= argc) {
+        usage();
+        std::exit(2);
+      }
+      return std::strtoll(argv[++i], nullptr, 10);
+    };
+    if (arg == "--port") {
+      opt.port = static_cast<std::uint16_t>(value());
+    } else if (arg == "--symbols") {
+      opt.symbols = static_cast<std::uint32_t>(value());
+    } else if (arg == "--min-price") {
+      opt.symbol_config.min_price = value();
+    } else if (arg == "--max-price") {
+      opt.symbol_config.max_price = value();
+    } else if (arg == "--any-interface") {
+      opt.loopback_only = false;
+    } else {
+      usage();
+      return 2;
+    }
+  }
+  try {
+    matchbook::net::ignore_sigpipe();
+    matchbook::Server server(opt);
+    g_server = &server;
+    std::signal(SIGINT, on_signal);
+    std::signal(SIGTERM, on_signal);
+    std::printf("matchbook_server: order entry on port %u, %u symbols, prices %lld..%lld\n",
+                server.port(), opt.symbols, static_cast<long long>(opt.symbol_config.min_price),
+                static_cast<long long>(opt.symbol_config.max_price));
+    std::fflush(stdout);
+    server.run();
+    g_server = nullptr;
+    std::puts("matchbook_server: stopped");
+  } catch (const std::exception& e) {
+    std::fprintf(stderr, "matchbook_server: %s\n", e.what());
+    return 1;
+  }
+  return 0;
+}
