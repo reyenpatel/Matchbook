@@ -10,7 +10,8 @@ add_executable(matchbook_tests
   protocol_test.cpp
   e2e_test.cpp
   spsc_ring_test.cpp
-  market_data_test.cpp)
+  market_data_test.cpp
+  histogram_test.cpp)
 
 target_link_libraries(matchbook_tests
   PRIVATE
