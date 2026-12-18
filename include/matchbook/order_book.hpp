@@ -12,6 +12,8 @@
 // comes from arrival order alone, so the same commands always give the same events.
 
 #include <cstddef>
+#include <cstdio>
+#include <cstdlib>
 #include <optional>
 #include <string>
 #include <utility>
@@ -72,6 +74,13 @@ class OrderBook {
         break;
     }
     emit_top_if_changed(before, out);
+#ifdef MATCHBOOK_CHECK_INVARIANTS
+    // Debug builds verify the whole book after every command.
+    if (std::string why; !check_invariants(&why)) {
+      std::fprintf(stderr, "matchbook: order book invariant violated: %s\n", why.c_str());
+      std::abort();
+    }
+#endif
   }
 
   // ---- Queries -------------------------------------------------------------

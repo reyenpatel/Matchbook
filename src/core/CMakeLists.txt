@@ -15,4 +15,7 @@ target_include_directories(matchbook_core
     "${PROJECT_BINARY_DIR}/generated/include")
 
 target_compile_features(matchbook_core PUBLIC cxx_std_20)
+
+# Debug builds check every order book invariant after every command (slow).
+target_compile_definitions(matchbook_core PUBLIC $<$<CONFIG:Debug>:MATCHBOOK_CHECK_INVARIANTS>)
 target_link_libraries(matchbook_core PRIVATE matchbook::warnings)
