@@ -2,8 +2,11 @@
 // library, so template errors (and clang-tidy findings) surface here.
 #include "matchbook/order_book.hpp"
 
+#include "matchbook/matching_engine.hpp"
+
 namespace matchbook {
 
 template class OrderBook<BaselineConfig>;
+template class MatchingEngine<BaselineConfig>;
 
 }  // namespace matchbook

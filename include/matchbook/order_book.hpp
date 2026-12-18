@@ -61,6 +61,12 @@ class OrderBook {
       case CommandType::kNew:
         add_order(cmd, out);
         break;
+      case CommandType::kCancel:
+        cancel_order(cmd, out);
+        break;
+      case CommandType::kModify:
+        modify_order(cmd, out);
+        break;
       default:
         out.push_back(events::rejected(symbol_, cmd.order_id, RejectReason::kInvalidCommand));
         break;
@@ -318,6 +324,68 @@ class OrderBook {
       bids_.for_each(add);
     }
     return available >= qty;
+  }
+
+  /// Cancel: O(1) lookup through the order-id index, O(1) unlink from the level queue.
+  void cancel_order(const Command& cmd, std::vector<Event>& out) {
+    Order* o = index_.find(cmd.order_id);
+    if (o == nullptr) {
+      out.push_back(events::rejected(symbol_, cmd.order_id, RejectReason::kUnknownOrder));
+      return;
+    }
+    out.push_back(events::cancelled(symbol_, o->id, o->side, o->remaining, CancelReason::kUser));
+    remove_order(o, out);
+  }
+
+  /// Modify (cancel-replace). `quantity` is the new open quantity.
+  /// - Same price and lower quantity: reduced in place, keeps time priority.
+  /// - Same price and same quantity: no change.
+  /// - New price or higher quantity: loses priority. The order is removed and
+  ///   re-entered as a new limit order, which may trade if the new price crosses.
+  void modify_order(const Command& cmd, std::vector<Event>& out) {
+    Order* o = index_.find(cmd.order_id);
+    RejectReason reason = RejectReason::kNone;
+    if (o == nullptr) {
+      reason = RejectReason::kUnknownOrder;
+    } else if (cmd.quantity == 0) {
+      reason = RejectReason::kZeroQuantity;
+    } else if (!price_in_range(cmd.price)) {
+      reason = RejectReason::kPriceOutOfRange;
+    }
+    if (reason != RejectReason::kNone) {
+      out.push_back(events::rejected(symbol_, cmd.order_id, reason));
+      return;
+    }
+    const Side side = o->side;
+    out.push_back(events::modified(symbol_, o->id, side, cmd.price, cmd.quantity));
+    if (cmd.price == o->price && cmd.quantity <= o->remaining) {
+      if (cmd.quantity < o->remaining) {
+        PriceLevel& level = *o->level;
+        level.reduce(o, o->remaining - cmd.quantity);
+        out.push_back(events::level_update(symbol_, side, level.price, level.total_quantity));
+      }
+      return;
+    }
+    const OrderId id = o->id;
+    remove_order(o, out);
+    execute(id, side, OrderType::kLimit, TimeInForce::kGtc, cmd.price, cmd.quantity, out);
+  }
+
+  /// Unlinks and frees a resting order, emitting the level update.
+  void remove_order(Order* o, std::vector<Event>& out) {
+    PriceLevel& level = *o->level;
+    const Side side = o->side;
+    level.remove(o);
+    index_.erase(o->id);
+    allocator_.deallocate(o);
+    out.push_back(events::level_update(symbol_, side, level.price, level.total_quantity));
+    if (level.empty()) {
+      if (side == Side::kBuy) {
+        bids_.erase(level);
+      } else {
+        asks_.erase(level);
+      }
+    }
   }
 
   /// Places a (remaining) limit order at the back of its price level.
