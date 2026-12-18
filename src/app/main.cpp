@@ -90,7 +90,7 @@ int main(int argc, char** argv) {
     std::fflush(stdout);
     server.run();
     g_server = nullptr;
-    std::puts("matchbook_server: stopped");
+    std::printf("matchbook_server: stopped\n%s\n", server.summary().c_str());
   } catch (const std::exception& e) {
     std::fprintf(stderr, "matchbook_server: %s\n", e.what());
     return 1;

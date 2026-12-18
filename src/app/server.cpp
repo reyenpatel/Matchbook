@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -28,6 +29,7 @@ struct Server::Impl {
 
   [[nodiscard]] virtual std::uint16_t port() const noexcept = 0;
   virtual void run() = 0;
+  [[nodiscard]] virtual std::string summary() const = 0;
 
   std::atomic<bool> stop_requested{false};
 };
@@ -46,6 +48,23 @@ std::unique_ptr<MdPublisher> make_publisher(const ServerOptions& o) {
   }
   return std::make_unique<MdPublisher>(o.md_group, o.md_port,
                                        std::chrono::milliseconds(o.snapshot_interval_ms));
+}
+
+std::string describe(const net::GatewayStats& g, const MdPublisher* p) {
+  std::string s = "order entry: " + std::to_string(g.messages_in) + " messages in, " +
+                  std::to_string(g.messages_out) + " out, " +
+                  std::to_string(g.connections_accepted) + " connections, " +
+                  std::to_string(g.protocol_errors) + " protocol errors";
+  if (p != nullptr) {
+    const MdStats& m = p->stats();
+    const double per_packet =
+        m.packets == 0 ? 0.0 : static_cast<double>(m.messages) / static_cast<double>(m.packets);
+    s += "\nmarket data: " + std::to_string(m.messages) + " messages in " +
+         std::to_string(m.packets) + " packets (" + std::to_string(per_packet).substr(0, 5) +
+         " per packet), " + std::to_string(m.snapshots) + " snapshots, " +
+         std::to_string(m.send_errors) + " send errors";
+  }
+  return s;
 }
 
 /// True for events that go on the market data feed.
@@ -80,6 +99,9 @@ class InlineServer final : public Server::Impl, public net::CommandSink {
   }
 
   [[nodiscard]] std::uint16_t port() const noexcept override { return gateway_.port(); }
+  [[nodiscard]] std::string summary() const override {
+    return describe(gateway_.stats(), publisher_.get());
+  }
 
   void on_command(const Command& cmd) override {
     if (cmd.type == net::kGatewayReject) {
@@ -138,6 +160,9 @@ class ThreadedServer final : public Server::Impl, public net::CommandSink {
   }
 
   [[nodiscard]] std::uint16_t port() const noexcept override { return gateway_.port(); }
+  [[nodiscard]] std::string summary() const override {
+    return describe(gateway_.stats(), publisher_.get());
+  }
 
   // Gateway thread: hand a decoded command to the matching thread.
   void on_command(const Command& cmd) override {
@@ -297,6 +322,10 @@ std::uint16_t Server::port() const noexcept {
 
 void Server::run() {
   impl_->run();
+}
+
+std::string Server::summary() const {
+  return impl_->summary();
 }
 
 void Server::stop() noexcept {

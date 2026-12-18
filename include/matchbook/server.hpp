@@ -47,6 +47,10 @@ class Server {
   /// Asks run() to return. Safe to call from any thread or a signal handler.
   void stop() noexcept;
 
+  /// Human-readable counters (messages, connections, market data packets).
+  /// Call after run() has returned.
+  [[nodiscard]] std::string summary() const;
+
   struct Impl;
 
  private:

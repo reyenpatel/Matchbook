@@ -49,21 +49,24 @@ class OrderFlow {
                                p_.max_price - p_.depth_ticks);
     }
     const auto roll = static_cast<unsigned>(rng_.below(100));
-    unsigned edge = p_.pct_limit;
-    if (roll < edge) {
+    const unsigned limit_edge = p_.pct_limit;
+    const unsigned market_edge = limit_edge + p_.pct_market;
+    const unsigned cancel_edge = market_edge + p_.pct_cancel;
+    const unsigned modify_edge = cancel_edge + p_.pct_modify;
+    if (roll < limit_edge) {
       return new_order(OrderType::kLimit);
     }
-    if (roll < (edge += p_.pct_market)) {
+    if (roll < market_edge) {
       return new_order(OrderType::kMarket);
     }
-    if (roll < (edge += p_.pct_cancel) && !recent_.empty()) {
+    if (roll < cancel_edge && !recent_.empty()) {
       return cancel();
     }
-    if (roll < (edge += p_.pct_modify) && !recent_.empty()) {
+    if (roll < modify_edge && !recent_.empty()) {
       return modify();
     }
-    if (roll < edge) {
-      return new_order(OrderType::kLimit);
+    if (roll < modify_edge) {
+      return new_order(OrderType::kLimit);  // nothing to cancel or modify yet
     }
     return invalid();
   }
@@ -108,9 +111,12 @@ class OrderFlow {
     if (type == OrderType::kLimit) {
       c.price = limit_price(c.side);
       const auto t = static_cast<unsigned>(rng_.below(100));
-      c.tif = t < p_.pct_ioc                ? TimeInForce::kIoc
-              : t < p_.pct_ioc + p_.pct_fok ? TimeInForce::kFok
-                                            : TimeInForce::kGtc;
+      c.tif = TimeInForce::kGtc;
+      if (t < p_.pct_ioc) {
+        c.tif = TimeInForce::kIoc;
+      } else if (t < p_.pct_ioc + p_.pct_fok) {
+        c.tif = TimeInForce::kFok;
+      }
       if (c.tif == TimeInForce::kGtc) {
         remember(c.order_id);
       }
@@ -160,7 +166,9 @@ class OrderFlow {
         }
         break;
       default:
-        c.tif = static_cast<TimeInForce>(3 + rng_.below(5));
+        // Deliberately out of range, to exercise the engine's enum validation.
+        c.tif = static_cast<TimeInForce>(
+            3 + rng_.below(5));  // NOLINT(clang-analyzer-optin.core.EnumCastOutOfRange)
         break;
     }
     return c;
