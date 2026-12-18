@@ -4,7 +4,8 @@ add_executable(matchbook_tests
   smoke_test.cpp
   order_book_test.cpp
   matching_test.cpp
-  cancel_modify_test.cpp)
+  cancel_modify_test.cpp
+  fuzz_test.cpp)
 
 target_link_libraries(matchbook_tests
   PRIVATE
@@ -14,3 +15,7 @@ target_link_libraries(matchbook_tests
 
 # Registers each TEST() with CTest so `ctest` runs and reports them individually.
 gtest_discover_tests(matchbook_tests DISCOVERY_MODE PRE_TEST)
+
+# Long-running differential fuzzer (not part of ctest; run it directly).
+add_executable(matchbook_fuzz fuzz_main.cpp)
+target_link_libraries(matchbook_fuzz PRIVATE matchbook::core matchbook::warnings)
