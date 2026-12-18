@@ -15,14 +15,17 @@ namespace matchbook {
 
 struct PriceLevel;
 
+// 40 bytes. The price is not stored: it is level->price, which every path that
+// needs it already has to touch. Dropping it shrank Order from 48 to 40 bytes.
 struct Order {
   Order* prev = nullptr;
   Order* next = nullptr;
-  PriceLevel* level = nullptr;  ///< The level this order rests in.
+  PriceLevel* level = nullptr;  ///< The level this order rests in (and so its price).
   OrderId id = 0;
-  Price price = 0;
   Quantity remaining = 0;  ///< Open (unfilled) quantity.
   Side side = Side::kBuy;
+
+  [[nodiscard]] Price price() const noexcept;
 };
 
 struct PriceLevel {
@@ -75,5 +78,9 @@ struct PriceLevel {
     total_quantity -= by;
   }
 };
+
+inline Price Order::price() const noexcept { return level->price; }
+
+static_assert(sizeof(Order) == 40);
 
 }  // namespace matchbook

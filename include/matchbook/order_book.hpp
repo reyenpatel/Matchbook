@@ -220,7 +220,7 @@ class OrderBook {
     std::uint32_t count = 0;
     const Order* last = nullptr;
     for (const Order* o = l.head; o != nullptr; o = o->next) {
-      if (o->prev != last || o->level != &l || o->price != l.price || o->side != side ||
+      if (o->prev != last || o->level != &l || o->side != side ||
           o->remaining == 0 || index_.find(o->id) != o) {
         err = "bad order " + std::to_string(o->id) + " at level " + std::to_string(l.price);
         return false;
@@ -407,7 +407,7 @@ class OrderBook {
     }
     const Side side = o->side;
     out.push_back(events::modified(symbol_, o->id, side, cmd.price, cmd.quantity));
-    if (cmd.price == o->price && cmd.quantity <= o->remaining) {
+    if (cmd.price == o->price() && cmd.quantity <= o->remaining) {
       if (cmd.quantity < o->remaining) {
         PriceLevel& level = *o->level;
         level.reduce(o, o->remaining - cmd.quantity);
@@ -442,7 +442,6 @@ class OrderBook {
     Order* o = allocator_.allocate();
     o->id = id;
     o->side = side;
-    o->price = price;
     o->remaining = qty;
     PriceLevel& level =
         side == Side::kBuy ? bids_.get_or_create(price) : asks_.get_or_create(price);
