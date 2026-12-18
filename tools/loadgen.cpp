@@ -219,7 +219,7 @@ int main(int argc, char** argv) {
     // sleeping even 1 ms would delay sends that are due every few microseconds.
     // Once sending is done, block briefly while the last replies arrive.
     const int timeout_ms = now < send_until ? 0 : 1;
-    ::poll(pfds.data(), pfds.size(), timeout_ms);
+    ::poll(pfds.data(), static_cast<nfds_t>(pfds.size()), timeout_ms);
     now = Clock::now();
     for (std::size_t i = 0; i < conns.size(); ++i) {
       Conn& c = conns[i];
