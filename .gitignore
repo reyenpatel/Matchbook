@@ -1,0 +1,14 @@
+# Build output
+/build/
+/out/
+/cmake-build-*/
+
+# Editor and OS files
+.vscode/
+.idea/
+.cache/
+.DS_Store
+compile_commands.json
+
+# Local CMake user presets
+CMakeUserPresets.json

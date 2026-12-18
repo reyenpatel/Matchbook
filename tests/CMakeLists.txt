@@ -1,0 +1,13 @@
+include(GoogleTest)
+
+add_executable(matchbook_tests
+  smoke_test.cpp)
+
+target_link_libraries(matchbook_tests
+  PRIVATE
+    matchbook::core
+    matchbook::warnings
+    GTest::gtest_main)
+
+# Registers each TEST() with CTest so `ctest` runs and reports them individually.
+gtest_discover_tests(matchbook_tests DISCOVERY_MODE PRE_TEST)
