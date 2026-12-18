@@ -30,7 +30,10 @@ reorders bytes, so a wrong `seq` means a client bug, and the server disconnects.
 
 - One TCP connection is one **session**. There is no login message.
 - Clients choose their own **client order ids** (`u64`, 1 to 2^48 − 1), unique among that
-  session's live orders on a symbol. Id 0 and ids ≥ 2^48 are rejected with `InvalidOrderId`.
+  session's live orders on a symbol. Id 0 and ids ≥ 2^48 are rejected with `InvalidOrderId`
+  (the reject echoes the id's low 48 bits).
+- **Replies arrive in request order** for each session, including rejects the gateway makes
+  itself: those travel through the matching thread like any other command.
 - The gateway builds the engine's order id as `(session << 48) | client_order_id`, so two
   clients can use the same ids, and replies are routed back with no lookup table.
 - A malformed message (bad version, unknown type, wrong length, wrong `seq`) closes that

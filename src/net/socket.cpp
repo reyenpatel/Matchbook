@@ -1,5 +1,6 @@
 #include "matchbook/net/socket.hpp"
 
+#include <array>
 #include <cerrno>
 #include <csignal>
 #include <cstring>
@@ -222,6 +223,22 @@ Fd udp_receiver(const std::string& group, std::uint16_t port) {
 
 bool send_datagram(int fd, std::span<const std::uint8_t> data) noexcept {
   return ::send(fd, data.data(), data.size(), 0) == static_cast<ssize_t>(data.size());
+}
+
+Pipe make_pipe() {
+  std::array<int, 2> fds{};
+  if (::pipe(fds.data()) < 0) {
+    throw_errno("pipe");
+  }
+  Pipe p{Fd(fds[0]), Fd(fds[1])};
+  set_nonblocking(p.read_end.get());
+  set_nonblocking(p.write_end.get());
+  return p;
+}
+
+void notify(int write_fd) noexcept {
+  const std::uint8_t byte = 1;
+  [[maybe_unused]] const ssize_t n = ::write(write_fd, &byte, 1);
 }
 
 void ignore_sigpipe() {

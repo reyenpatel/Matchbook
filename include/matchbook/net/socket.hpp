@@ -81,6 +81,16 @@ Fd udp_receiver(const std::string& group, std::uint16_t port);
 /// Sends one datagram on a connected UDP socket. Returns false on error.
 bool send_datagram(int fd, std::span<const std::uint8_t> data) noexcept;
 
+/// A non-blocking pipe: {read end, write end}. Used to wake a thread blocked in poll().
+struct Pipe {
+  Fd read_end;
+  Fd write_end;
+};
+Pipe make_pipe();
+
+/// Writes one byte to a pipe without blocking (a full pipe already means "wake up").
+void notify(int write_fd) noexcept;
+
 /// Ignores SIGPIPE process-wide (writes to closed sockets return EPIPE instead).
 void ignore_sigpipe();
 

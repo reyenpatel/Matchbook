@@ -1,7 +1,7 @@
 // matchbook_server: the order book server.
 //
 //   matchbook_server [--port 9000] [--symbols 4] [--min-price 1] [--max-price 100000]
-//                    [--any-interface]
+//                    [--any-interface] [--single-thread]
 
 #include <csignal>
 #include <cstdio>
@@ -28,7 +28,7 @@ extern "C" void on_signal(int /*sig*/) {
 void usage() {
   std::fputs(
       "usage: matchbook_server [--port N] [--symbols N] [--min-price P] [--max-price P]\n"
-      "                        [--any-interface]\n",
+      "                        [--any-interface] [--single-thread]\n",
       stderr);
 }
 
@@ -55,6 +55,8 @@ int main(int argc, char** argv) {
       opt.symbol_config.max_price = value();
     } else if (arg == "--any-interface") {
       opt.loopback_only = false;
+    } else if (arg == "--single-thread") {
+      opt.threaded = false;
     } else {
       usage();
       return 2;
@@ -66,9 +68,10 @@ int main(int argc, char** argv) {
     g_server = &server;
     std::signal(SIGINT, on_signal);
     std::signal(SIGTERM, on_signal);
-    std::printf("matchbook_server: order entry on port %u, %u symbols, prices %lld..%lld\n",
+    std::printf("matchbook_server: order entry on port %u, %u symbols, prices %lld..%lld, %s\n",
                 server.port(), opt.symbols, static_cast<long long>(opt.symbol_config.min_price),
-                static_cast<long long>(opt.symbol_config.max_price));
+                static_cast<long long>(opt.symbol_config.max_price),
+                opt.threaded ? "threaded" : "single-threaded");
     std::fflush(stdout);
     server.run();
     g_server = nullptr;

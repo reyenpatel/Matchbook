@@ -129,13 +129,14 @@ void Gateway::on_readable(Session& s) {
 bool Gateway::handle_message(Session& s, const proto::ClientMessage& msg) {
   const auto coid = std::visit([](const auto& m) { return m.client_order_id; }, msg);
   const auto symbol = std::visit([](const auto& m) { return m.symbol; }, msg);
-  if (coid == 0 || coid > proto::kMaxClientOrderId) {
-    send(s, proto::RejectedMsg{coid, symbol, RejectReason::kInvalidOrderId});
-    return true;
-  }
   Command c{};
   c.symbol = symbol;
-  c.order_id = make_engine_id(s.id, coid);
+  c.order_id = make_engine_id(s.id, coid & proto::kMaxClientOrderId);
+  if (coid == 0 || coid > proto::kMaxClientOrderId) {
+    c.type = kGatewayReject;
+    sink_.on_command(c);
+    return true;
+  }
   if (const auto* n = std::get_if<proto::NewOrderMsg>(&msg)) {
     c.type = CommandType::kNew;
     c.side = n->side;

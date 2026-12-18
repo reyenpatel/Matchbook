@@ -19,13 +19,14 @@ namespace {
 using namespace std::chrono_literals;
 using proto::ServerMessage;
 
-class ServerFixture : public ::testing::Test {
+class ServerFixture : public ::testing::TestWithParam<bool> {
  protected:
   void SetUp() override {
     ServerOptions o;
     o.port = 0;
     o.symbols = 2;
     o.symbol_config = SymbolConfig{1, 10'000, 1024};
+    o.threaded = GetParam();
     server_ = std::make_unique<Server>(o);
     thread_ = std::thread([this] { server_->run(); });
   }
@@ -62,7 +63,7 @@ proto::NewOrderMsg new_limit(std::uint64_t id, Side side, Price px, Quantity qty
   return {id, px, sym, qty, side, OrderType::kLimit, TimeInForce::kGtc};
 }
 
-TEST_F(ServerFixture, OrderIsAcknowledged) {
+TEST_P(ServerFixture, OrderIsAcknowledged) {
   auto c = connect();
   c->send(new_limit(1, Side::kBuy, 100, 10));
   ASSERT_TRUE(c->flush());
@@ -71,7 +72,7 @@ TEST_F(ServerFixture, OrderIsAcknowledged) {
   EXPECT_EQ(std::get<proto::AcceptedMsg>(msgs[0]), (proto::AcceptedMsg{1, 100, 0, 10, Side::kBuy}));
 }
 
-TEST_F(ServerFixture, TwoClientsTradeAndBothGetFills) {
+TEST_P(ServerFixture, TwoClientsTradeAndBothGetFills) {
   auto maker = connect();
   auto taker = connect();
   maker->send(new_limit(7, Side::kSell, 100, 10));
@@ -93,7 +94,7 @@ TEST_F(ServerFixture, TwoClientsTradeAndBothGetFills) {
             (proto::FillMsg{7, 100, 0, 4, 6, Side::kSell, proto::Liquidity::kMaker}));
 }
 
-TEST_F(ServerFixture, CancelModifyAndRejectsFlowBack) {
+TEST_P(ServerFixture, CancelModifyAndRejectsFlowBack) {
   auto c = connect();
   c->send(new_limit(1, Side::kBuy, 100, 10));
   c->send(proto::ModifyMsg{1, 100, 0, 5});
@@ -113,7 +114,7 @@ TEST_F(ServerFixture, CancelModifyAndRejectsFlowBack) {
   EXPECT_EQ(std::get<proto::RejectedMsg>(msgs[5]).reason, RejectReason::kInvalidOrderId);
 }
 
-TEST_F(ServerFixture, MalformedInputDisconnectsOnlyThatClient) {
+TEST_P(ServerFixture, MalformedInputDisconnectsOnlyThatClient) {
   auto good = connect();
   net::Fd bad = net::connect_tcp("127.0.0.1", server_->port());
   const std::vector<std::uint8_t> garbage(64, 0xFF);
@@ -135,7 +136,7 @@ TEST_F(ServerFixture, MalformedInputDisconnectsOnlyThatClient) {
   EXPECT_EQ(read_n(*good, 1).size(), 1U);
 }
 
-TEST_F(ServerFixture, ClientDisconnectMidStreamIsHandled) {
+TEST_P(ServerFixture, ClientDisconnectMidStreamIsHandled) {
   {
     auto c = connect();
     c->send(new_limit(1, Side::kSell, 100, 5));
@@ -149,6 +150,43 @@ TEST_F(ServerFixture, ClientDisconnectMidStreamIsHandled) {
   ASSERT_EQ(msgs.size(), 2U);  // fill against the departed client's order
   EXPECT_TRUE(std::holds_alternative<proto::FillMsg>(msgs[1]));
 }
+
+TEST_P(ServerFixture, ManyOrdersFromSeveralClientsAllAnswered) {
+  constexpr int kClients = 4;
+  constexpr std::uint64_t kOrders = 1000;
+  std::vector<std::unique_ptr<net::OrderEntryClient>> clients;
+  for (int i = 0; i < kClients; ++i) {
+    clients.push_back(connect());
+  }
+  // Non-crossing orders: each gets exactly one Accepted.
+  for (std::uint64_t id = 1; id <= kOrders; ++id) {
+    for (int c = 0; c < kClients; ++c) {
+      const Side side = c % 2 == 0 ? Side::kBuy : Side::kSell;
+      clients[static_cast<std::size_t>(c)]->send(
+          new_limit(id, side, side == Side::kBuy ? 100 : 200, 1, 1));
+    }
+  }
+  for (auto& c : clients) {
+    ASSERT_TRUE(c->flush());
+  }
+  for (auto& c : clients) {
+    std::vector<proto::ServerMessage> got;
+    const auto deadline = std::chrono::steady_clock::now() + 10s;
+    while (got.size() < kOrders && std::chrono::steady_clock::now() < deadline) {
+      c->flush();
+      pollfd p{c->fd(), POLLIN, 0};
+      ::poll(&p, 1, 10);
+      ASSERT_TRUE(c->receive(got));
+    }
+    ASSERT_EQ(got.size(), kOrders);
+    EXPECT_EQ(std::get<proto::AcceptedMsg>(got.back()).client_order_id, kOrders);
+  }
+}
+
+INSTANTIATE_TEST_SUITE_P(Modes, ServerFixture, ::testing::Values(false, true),
+                         [](const ::testing::TestParamInfo<bool>& p) {
+                           return p.param ? "Threaded" : "SingleThread";
+                         });
 
 }  // namespace
 }  // namespace matchbook

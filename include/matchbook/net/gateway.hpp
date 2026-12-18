@@ -51,6 +51,22 @@ inline constexpr unsigned kSessionShift = 48;
   return id & proto::kMaxClientOrderId;
 }
 
+/// A pseudo-command the gateway emits when it rejects a message itself (an
+/// invalid client order id). It travels through the same pipeline as real
+/// commands, so the reject reaches the client in order with replies to that
+/// client's earlier messages. Servers answer it with a Rejected event and never
+/// pass it to the engine.
+inline constexpr auto kGatewayReject = static_cast<CommandType>(0xFF);
+
+[[nodiscard]] constexpr Event gateway_reject_event(const Command& c) noexcept {
+  Event e{};
+  e.type = EventType::kRejected;
+  e.symbol = c.symbol;
+  e.order_id = c.order_id;
+  e.reject_reason = RejectReason::kInvalidOrderId;
+  return e;
+}
+
 struct GatewayStats {
   std::uint64_t messages_in = 0;
   std::uint64_t messages_out = 0;

@@ -3,49 +3,230 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <thread>
 #include <vector>
 
 #include "matchbook/matching_engine.hpp"
 #include "matchbook/net/gateway.hpp"
+#include "matchbook/net/socket.hpp"
 #include "matchbook/order_book.hpp"
+#include "matchbook/spsc_ring.hpp"
 
 namespace matchbook {
 
-// Single-threaded server: the gateway thread decodes a command and runs the
-// engine inline, then routes the resulting events straight back to clients.
-struct Server::Impl final : net::CommandSink {
-  explicit Impl(const ServerOptions& o) : gateway(o.port, o.loopback_only, *this) {
-    for (SymbolId s = 0; s < o.symbols; ++s) {
-      engine.add_symbol(s, o.symbol_config);
-    }
-    events.reserve(1024);
-  }
+using Engine = MatchingEngine<FastConfig>;
 
-  void on_command(const Command& cmd) override {
-    events.clear();
-    engine.process(cmd, events);
-    for (const Event& e : events) {
-      gateway.deliver(e);
-    }
-  }
+struct Server::Impl {
+  Impl() = default;
+  Impl(const Impl&) = delete;
+  Impl& operator=(const Impl&) = delete;
+  Impl(Impl&&) = delete;
+  Impl& operator=(Impl&&) = delete;
+  virtual ~Impl() = default;
 
-  void run() {
-    while (!stop_requested.load(std::memory_order_acquire)) {
-      gateway.poll_once(5);
-    }
-  }
+  [[nodiscard]] virtual std::uint16_t port() const noexcept = 0;
+  virtual void run() = 0;
 
-  MatchingEngine<FastConfig> engine;
-  net::Gateway gateway;
-  std::vector<Event> events;
   std::atomic<bool> stop_requested{false};
 };
 
-Server::Server(const ServerOptions& options) : impl_(std::make_unique<Impl>(options)) {}
+namespace {
+
+void add_symbols(Engine& engine, const ServerOptions& o) {
+  for (SymbolId s = 0; s < o.symbols; ++s) {
+    engine.add_symbol(s, o.symbol_config);
+  }
+}
+
+/// True for events that answer a specific order (sent back over order entry).
+bool is_order_entry_event(const Event& e) {
+  switch (e.type) {
+    case EventType::kAccepted:
+    case EventType::kRejected:
+    case EventType::kTrade:  // fills for both sides
+    case EventType::kCancelled:
+    case EventType::kModified:
+      return true;
+    default:
+      return false;
+  }
+}
+
+// ---- Single-threaded ---------------------------------------------------------
+
+// The gateway thread decodes a command, runs the engine inline, and routes the
+// events straight back to clients.
+class InlineServer final : public Server::Impl, public net::CommandSink {
+ public:
+  explicit InlineServer(const ServerOptions& o) : gateway_(o.port, o.loopback_only, *this) {
+    add_symbols(engine_, o);
+    events_.reserve(1024);
+  }
+
+  [[nodiscard]] std::uint16_t port() const noexcept override { return gateway_.port(); }
+
+  void on_command(const Command& cmd) override {
+    if (cmd.type == net::kGatewayReject) {
+      gateway_.deliver(net::gateway_reject_event(cmd));
+      return;
+    }
+    events_.clear();
+    engine_.process(cmd, events_);
+    for (const Event& e : events_) {
+      if (is_order_entry_event(e)) {
+        gateway_.deliver(e);
+      }
+    }
+  }
+
+  void run() override {
+    while (!stop_requested.load(std::memory_order_acquire)) {
+      gateway_.poll_once(5);
+    }
+  }
+
+ private:
+  Engine engine_;
+  net::Gateway gateway_;
+  std::vector<Event> events_;
+};
+
+// ---- Multi-threaded ----------------------------------------------------------
+//
+//   gateway thread ──cmd ring──> matching thread ──response ring──> gateway thread
+//
+// The gateway thread owns every socket, so only it reads and writes them. The
+// matching thread owns the engine. They share nothing except the two SPSC rings
+// and a "gateway is asleep" flag used to wake it through a pipe.
+class ThreadedServer final : public Server::Impl, public net::CommandSink {
+ public:
+  explicit ThreadedServer(const ServerOptions& o)
+      : gateway_(o.port, o.loopback_only, *this),
+        wake_(net::make_pipe()),
+        commands_(std::make_unique<CommandRing>()),
+        responses_(std::make_unique<EventRing>()) {
+    add_symbols(engine_, o);
+    gateway_.add_wakeup_fd(wake_.read_end.get());
+  }
+
+  [[nodiscard]] std::uint16_t port() const noexcept override { return gateway_.port(); }
+
+  // Gateway thread: hand a decoded command to the matching thread.
+  void on_command(const Command& cmd) override {
+    while (!commands_->try_push(cmd)) {
+      // Backpressure. Keep draining responses while we wait, otherwise the matching
+      // thread could block on a full response ring and neither side would progress.
+      drain_responses();
+      std::this_thread::yield();
+    }
+  }
+
+  void run() override {
+    std::thread matcher([this] { matching_loop(); });
+    while (!stop_requested.load(std::memory_order_acquire)) {
+      const bool worked = drain_responses() > 0;
+      gateway_.flush();
+      int timeout_ms = 0;
+      if (!worked) {
+        // About to block in poll(). Announce it, then re-check the ring. The
+        // seq_cst fences here and in wake_gateway() guarantee that either we
+        // see the matcher's new response, or the matcher sees our flag and
+        // writes to the wake pipe. Without them, both could miss each other.
+        gateway_sleeping_.store(true, std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_seq_cst);
+        if (responses_->empty()) {
+          timeout_ms = 5;  // also bounds latency if a wake-up were ever missed
+        }
+      }
+      gateway_.poll_once(timeout_ms);
+      gateway_sleeping_.store(false, std::memory_order_relaxed);
+    }
+    matcher.join();
+    drain_responses();
+    gateway_.flush();
+  }
+
+ private:
+  using CommandRing = SpscRing<Command, 1U << 16U>;
+  using EventRing = SpscRing<Event, 1U << 16U>;
+
+  std::size_t drain_responses() {
+    std::size_t n = 0;
+    Event e{};
+    while (responses_->try_pop(e)) {
+      gateway_.deliver(e);
+      ++n;
+    }
+    return n;
+  }
+
+  // Matching thread: pop commands, run the engine, push order-entry events back.
+  void matching_loop() {
+    std::vector<Event> out;
+    out.reserve(1024);
+    Command cmd{};
+    unsigned idle_spins = 0;
+    while (!stop_requested.load(std::memory_order_acquire)) {
+      if (!commands_->try_pop(cmd)) {
+        // Spin briefly for low latency, then yield so an idle server does not
+        // monopolize a core on a laptop.
+        if (++idle_spins > 256) {
+          std::this_thread::yield();
+        }
+        continue;
+      }
+      idle_spins = 0;
+      out.clear();
+      if (cmd.type == net::kGatewayReject) {
+        out.push_back(net::gateway_reject_event(cmd));
+      } else {
+        engine_.process(cmd, out);
+      }
+      for (const Event& e : out) {
+        if (is_order_entry_event(e)) {
+          push_response(e);
+        }
+      }
+      wake_gateway();
+    }
+  }
+
+  void push_response(const Event& e) {
+    while (!responses_->try_push(e)) {
+      wake_gateway();
+      std::this_thread::yield();
+    }
+  }
+
+  void wake_gateway() {
+    std::atomic_thread_fence(std::memory_order_seq_cst);
+    if (gateway_sleeping_.load(std::memory_order_relaxed)) {
+      net::notify(wake_.write_end.get());
+    }
+  }
+
+  Engine engine_;  // touched only by the matching thread after construction
+  net::Gateway gateway_;
+  net::Pipe wake_;
+  std::unique_ptr<CommandRing> commands_;
+  std::unique_ptr<EventRing> responses_;
+  alignas(kCacheLineSize) std::atomic<bool> gateway_sleeping_{false};
+};
+
+}  // namespace
+
+Server::Server(const ServerOptions& options) {
+  if (options.threaded) {
+    impl_ = std::make_unique<ThreadedServer>(options);
+  } else {
+    impl_ = std::make_unique<InlineServer>(options);
+  }
+}
+
 Server::~Server() = default;
 
 std::uint16_t Server::port() const noexcept {
-  return impl_->gateway.port();
+  return impl_->port();
 }
 
 void Server::run() {
