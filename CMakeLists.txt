@@ -30,6 +30,7 @@ include(CompilerWarnings)
 include(Sanitizers)
 
 add_subdirectory(src)
+add_subdirectory(tools)
 
 if(MATCHBOOK_BUILD_TESTS OR MATCHBOOK_BUILD_BENCH)
   include(Dependencies)
