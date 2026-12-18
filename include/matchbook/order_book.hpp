@@ -240,7 +240,84 @@ class OrderBook {
       return;
     }
     out.push_back(events::accepted(symbol_, cmd.order_id, cmd.side, cmd.price, cmd.quantity));
-    rest(cmd.order_id, cmd.side, cmd.price, cmd.quantity, out);
+    execute(cmd.order_id, cmd.side, cmd.order_type, cmd.tif, cmd.price, cmd.quantity, out);
+  }
+
+  /// Matches an incoming order against the opposite side, then rests or cancels
+  /// whatever is left. Shared by new orders and price-changing modifies.
+  void execute(OrderId id, Side side, OrderType type, TimeInForce tif, Price price, Quantity qty,
+               std::vector<Event>& out) {
+    const bool is_market = type == OrderType::kMarket;
+    if (tif == TimeInForce::kFok && !can_fill(side, is_market, price, qty)) {
+      out.push_back(events::cancelled(symbol_, id, side, qty, CancelReason::kFillOrKill));
+      return;
+    }
+    const Quantity left = side == Side::kBuy ? match(asks_, id, side, is_market, price, qty, out)
+                                             : match(bids_, id, side, is_market, price, qty, out);
+    if (left == 0) {
+      return;
+    }
+    if (!is_market && tif == TimeInForce::kGtc) {
+      rest(id, side, price, left, out);
+    } else {
+      out.push_back(events::cancelled(symbol_, id, side, left, CancelReason::kNoLiquidity));
+    }
+  }
+
+  /// True if a resting order at `resting` is marketable for a taker limit of `limit`.
+  [[nodiscard]] static bool crosses(Side taker, Price limit, Price resting) noexcept {
+    return taker == Side::kBuy ? resting <= limit : resting >= limit;
+  }
+
+  /// Price-time matching: walk the opposite side from the best price, and within
+  /// each level from the oldest order, until the taker is filled or no longer crosses.
+  /// Trades execute at the resting (maker) price. Returns the taker's unfilled quantity.
+  template <class Levels>
+  Quantity match(Levels& levels, OrderId taker_id, Side taker_side, bool is_market, Price limit,
+                 Quantity remaining, std::vector<Event>& out) {
+    while (remaining > 0) {
+      PriceLevel* level = levels.best();
+      if (level == nullptr || !(is_market || crosses(taker_side, limit, level->price))) {
+        break;
+      }
+      while (remaining > 0 && !level->empty()) {
+        Order* maker = level->head;
+        const Quantity fill = remaining < maker->remaining ? remaining : maker->remaining;
+        remaining -= fill;
+        level->reduce(maker, fill);
+        out.push_back(events::trade(symbol_, taker_id, maker->id, taker_side, level->price, fill,
+                                    remaining, maker->remaining));
+        if (maker->remaining == 0) {
+          level->remove(maker);
+          index_.erase(maker->id);
+          allocator_.deallocate(maker);
+        }
+      }
+      out.push_back(
+          events::level_update(symbol_, opposite(taker_side), level->price, level->total_quantity));
+      if (level->empty()) {
+        levels.erase(*level);
+      }
+    }
+    return remaining;
+  }
+
+  /// Fill-or-kill pre-check: is there at least `qty` available at crossing prices?
+  [[nodiscard]] bool can_fill(Side side, bool is_market, Price limit, Quantity qty) const {
+    std::uint64_t available = 0;
+    auto add = [&](const PriceLevel& l) {
+      if (!is_market && !crosses(side, limit, l.price)) {
+        return false;
+      }
+      available += l.total_quantity;
+      return available < qty;
+    };
+    if (side == Side::kBuy) {
+      asks_.for_each(add);
+    } else {
+      bids_.for_each(add);
+    }
+    return available >= qty;
   }
 
   /// Places a (remaining) limit order at the back of its price level.

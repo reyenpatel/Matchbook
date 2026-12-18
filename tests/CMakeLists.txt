@@ -2,7 +2,8 @@ include(GoogleTest)
 
 add_executable(matchbook_tests
   smoke_test.cpp
-  order_book_test.cpp)
+  order_book_test.cpp
+  matching_test.cpp)
 
 target_link_libraries(matchbook_tests
   PRIVATE
