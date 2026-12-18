@@ -8,7 +8,8 @@ add_executable(matchbook_tests
   fuzz_test.cpp
   containers_test.cpp
   protocol_test.cpp
-  e2e_test.cpp)
+  e2e_test.cpp
+  spsc_ring_test.cpp)
 
 target_link_libraries(matchbook_tests
   PRIVATE
