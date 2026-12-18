@@ -1,0 +1,35 @@
+# matchbook end-to-end benchmark (single server)
+# 2026-12-18T06:32:37Z  Linux 6.18.44-fc-v2836 x86_64
+# CPU: Intel(R) Xeon(R) Processor @ 2.10GHz, 4 logical CPUs
+
+loadgen: 4 connections, 4 symbols, target 10000.000000/s, 5.0 s
+  requests sent      50000
+  replies received   50000 (accepted 31427, rejected 5620)
+  fills / cancels    22282 / 11022
+  throughput         10000 requests/s
+  latency (us)       p50 22.0  p90 33.8  p99 450.6  p99.9 2883.6  max 6262.6  mean 40.1
+
+loadgen: 4 connections, 4 symbols, target 100000.000000/s, 5.0 s
+  requests sent      499999
+  replies received   499999 (accepted 315255, rejected 53767)
+  fills / cancels    291116 / 109418
+  throughput         100000 requests/s
+  latency (us)       p50 28.2  p90 49.2  p99 1343.5  p99.9 26214.4  max 30162.1  mean 144.9
+
+loadgen: 4 connections, 4 symbols, target 500000.000000/s, 5.0 s
+  requests sent      2499992
+  replies received   2499992 (accepted 1575452, rejected 302721)
+  fills / cancels    1782947 / 515059
+  throughput         499998 requests/s
+  latency (us)       p50 50.2  p90 84.0  p99 966.7  p99.9 3604.5  max 7223.0  mean 83.5
+
+# max throughput: unlimited rate, at most 256 requests in flight per connection
+loadgen: 4 connections, 4 symbols, target unlimited, 5.0 s
+  requests sent      10089758
+  replies received   10089758 (accepted 6359484, rejected 1284072)
+  fills / cancels    7760572 / 2020335
+  throughput         2017952 requests/s
+  latency (us)       p50 434.2  p90 491.5  p99 704.5  p99.9 1605.6  max 6169.8  mean 387.5
+matchbook_server: stopped
+order entry: 13139749 messages in, 23481587 out, 16 connections, 0 protocol errors
+market data: 17500220 messages in 897258 packets (19.50 per packet), 80 snapshots, 0 send errors

@@ -141,12 +141,92 @@ set outgrows the cache (millions of resting orders). The change is kept because 
 ### Summary
 
 On the realistic mixed flow, the matching core went from **116.0 to 48.9 ns per command**
-(about **20 million commands per second** on one core of a shared cloud VM). The end-to-end
-numbers over TCP are in the next section.
+(about **20 million commands per second** on one core of a shared cloud VM).
 
-### Profiling
+`replay` gives a second view: 2,000,000 commands over 4 symbols, generated with
+`replay --generate 2000000 --seed 1 --out orders.csv` and run with `--repeat 5` (best of 5,
+engine only, cloud-x86):
 
-`perf` is not available inside the cloud VM used for these runs, so there is no profile yet.
-To profile on macOS: build the `release` preset, then
-`xcrun xctrace record --template 'Time Profiler' --launch -- ./build/release/bench/matchbook_bench --benchmark_filter=MixedFlow/fast`
-and open the trace in Instruments. On Linux: `perf record -g ./build/release/bench/matchbook_bench --benchmark_filter=MixedFlow/fast` then `perf report`.
+| Config | ns/command | M commands/s | Event checksum |
+|--------|-----------:|-------------:|----------------|
+| baseline | 144.4 | 6.92 | `cf8814c800054e3c` |
+| ladder | 120.1 | 8.33 | `cf8814c800054e3c` |
+| pooled | 113.5 | 8.81 | `cf8814c800054e3c` |
+| fast | 88.5 | 11.30 | `cf8814c800054e3c` |
+
+The identical checksum shows every configuration produces exactly the same events, in the
+same order, for the same input. This workload is slower per command than MixedFlow because
+it spreads orders over 4 books with 100,000-tick ladders, so more of the working set is out
+of cache.
+
+### Profile
+
+To profile on macOS, build the `release` preset and run
+`xcrun xctrace record --template 'Time Profiler' --launch -- ./build/release/bench/matchbook_bench --benchmark_filter=MixedFlow/fast`,
+then open the trace in Instruments. On Linux, use `perf record -g` and `perf report`.
+
+Profiled with `perf record -g` (Linux perf 6.8) on `matchbook_bench --benchmark_filter=MixedFlow/fast`.
+Ignoring benchmark setup (ladder construction and the page faults from touching its memory,
+which are outside the timed region), the top entries were:
+
+| Share of samples | Function | What it means |
+|-----:|----------|---------------|
+| 18.9% | `std::vector<Event>::emplace_back` | Appending 64-byte events to the output vector. The compiler did not inline it (it keeps a reallocation path), so every event pays a call plus a capacity check. |
+| 12.4% | `OrderBook::process` | Validation, top-of-book comparison, dispatch (with matching inlined into it). |
+| 5.0% | `OrderBook::execute` | The matching loop for orders that did not inline. |
+| 1.6% | `OrderBook::remove_order` | Cancel path. |
+
+The order book data structures themselves no longer dominate: **writing events out costs more
+than finding and updating orders.** The next optimization would replace `std::vector<Event>`
+with a fixed-capacity event buffer whose `push` is a bounds-checked store, or write events
+straight into the outgoing SPSC ring. That is not done yet.
+
+## End-to-end (Milestone 11)
+
+`scripts/e2e_bench.sh [threaded|single] [seconds]` starts `matchbook_server` (Release), runs
+`loadgen` with 4 TCP connections over loopback at 10k, 100k and 500k requests/s, then at
+an unlimited rate with at most 256 requests in flight per connection. Latency is from each
+request's **intended** send time to its acknowledgment (Accepted, Rejected, Modified or
+Cancelled), recorded in a log-linear histogram (about 3% precision). The order flow is
+`util::OrderFlow`: about 58% limit, 5% market, 25% cancel, 12% modify, so roughly 15% of
+requests are rejected (mostly cancels of orders that already filled) and many trade.
+
+Raw output:
+[threaded](../bench/results/20261218-063213-e2e-threaded-linux-x86_64.txt),
+[single-threaded](../bench/results/20261218-063237-e2e-single-linux-x86_64.txt). Machine:
+cloud-x86 (4 vCPUs), so loadgen (which busy-polls) and the server's threads compete for the same 4 cores.
+
+| Server | Offered rate | Achieved | p50 | p90 | p99 | p99.9 | max |
+|--------|-------------:|---------:|----:|----:|----:|------:|----:|
+| threaded | 10k/s | 10k/s | 12.3 µs | 23.0 µs | 410 µs | 7.9 ms | 12.7 ms |
+| threaded | 100k/s | 100k/s | 17.9 µs | 28.2 µs | 573 µs | 2.4 ms | 5.7 ms |
+| threaded | 500k/s | 500k/s | 48.1 µs | 69.6 µs | 573 µs | 2.2 ms | 3.6 ms |
+| threaded | unlimited | **3.38M/s** | 262 µs | 320 µs | 500 µs | 2.4 ms | 7.0 ms |
+| single | 10k/s | 10k/s | 22.0 µs | 33.8 µs | 451 µs | 2.9 ms | 6.3 ms |
+| single | 100k/s | 100k/s | 28.2 µs | 49.2 µs | 1.3 ms | 26.2 ms | 30.2 ms |
+| single | 500k/s | 500k/s | 50.2 µs | 84.0 µs | 967 µs | 3.6 ms | 7.2 ms |
+| single | unlimited | 2.02M/s | 434 µs | 492 µs | 705 µs | 1.6 ms | 6.2 ms |
+
+What this shows:
+
+- **Threading raised peak throughput by about 1.7x** (2.02M → 3.38M requests/s): socket I/O
+  and matching overlap on different cores instead of taking turns.
+- **Median latency is tens of microseconds**, dominated by two loopback TCP hops and the
+  kernel, not by matching (about 50 ns).
+- At the unlimited rate the latency is queueing: 1,024 requests in flight divided by 3.4M/s
+  is about 300 µs, which matches the p50.
+- **Tails (p99 and up) are noisy and high on this VM.** With 4 vCPUs shared by loadgen and
+  3 server threads, any thread can be descheduled for milliseconds. Pinning threads to
+  isolated cores on a quiet machine is the standard fix; it is not done here.
+
+### Step 6: batching in the network path
+
+Both network paths batch instead of making one system call per message:
+
+- **Order entry:** the gateway appends every reply to a per-session buffer and writes each
+  buffer once per event-loop iteration, so one `send()` carries many replies.
+- **Market data:** the publisher packs up to 40 messages per datagram and sends when the
+  packet fills or its queue runs dry. From the server's own counters at the end of the runs
+  above: threaded mode sent 26.6M messages in 2.36M packets (**11.3 messages per `send()`**),
+  single-threaded mode 17.5M in 0.90M packets (19.5 per `send()`). Without batching it would
+  be one system call per message.
