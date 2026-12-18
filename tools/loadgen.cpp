@@ -253,9 +253,10 @@ int main(int argc, char** argv) {
 
   const double elapsed = std::chrono::duration<double>(Clock::now() - start).count();
   const double send_window = std::min(elapsed, opt.duration_s);
-  std::printf("loadgen: %zu connections, %u symbols, target %s, %.1f s\n", conns.size(),
-              opt.symbols, unlimited ? "unlimited" : (std::to_string(opt.rate) + "/s").c_str(),
-              opt.duration_s);
+  std::printf(
+      "loadgen: %zu connections, %u symbols, target %s, %.1f s\n", conns.size(), opt.symbols,
+      unlimited ? "unlimited" : (std::to_string(static_cast<long long>(opt.rate)) + "/s").c_str(),
+      opt.duration_s);
   std::printf("  requests sent      %llu\n", static_cast<unsigned long long>(t.sent));
   std::printf("  replies received   %llu (accepted %llu, rejected %llu)\n",
               static_cast<unsigned long long>(t.acked), static_cast<unsigned long long>(t.accepted),
