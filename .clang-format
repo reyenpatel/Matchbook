@@ -1,0 +1,25 @@
+# Google style with a few tweaks. Run: clang-format -i <files>
+BasedOnStyle: Google
+Language: Cpp
+Standard: c++20
+ColumnLimit: 100
+IndentWidth: 2
+PointerAlignment: Left
+DerivePointerAlignment: false
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+IncludeBlocks: Regroup
+IncludeCategories:
+  # 1. The header that matches this .cpp file is placed first automatically.
+  # 2. C++ standard library headers
+  - Regex: '^<[a-z_]+>$'
+    Priority: 2
+  # 3. Third-party headers (gtest, benchmark)
+  - Regex: '^<.*>$'
+    Priority: 3
+  # 4. Project headers
+  - Regex: '^"matchbook/.*"$'
+    Priority: 4
+  - Regex: '.*'
+    Priority: 5

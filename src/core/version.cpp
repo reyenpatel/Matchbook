@@ -2,6 +2,8 @@
 
 namespace matchbook {
 
-std::string_view version() noexcept { return kVersionString; }
+std::string_view version() noexcept {
+  return kVersionString;
+}
 
 }  // namespace matchbook
