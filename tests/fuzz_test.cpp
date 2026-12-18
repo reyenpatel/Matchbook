@@ -13,6 +13,14 @@
 namespace matchbook {
 namespace {
 
+#ifdef MATCHBOOK_SANITIZER_BUILD
+constexpr std::uint64_t kSeeds = 3;  // sanitizers make this 10-50x slower
+constexpr std::uint64_t kCommands = 4'000;
+#else
+constexpr std::uint64_t kSeeds = 12;
+constexpr std::uint64_t kCommands = 20'000;
+#endif
+
 template <class Config>
 class DifferentialFuzzTest : public ::testing::Test {};
 
@@ -20,10 +28,10 @@ using Configs = ::testing::Types<BaselineConfig, LadderConfig, PooledConfig, Fas
 TYPED_TEST_SUITE(DifferentialFuzzTest, Configs);
 
 TYPED_TEST(DifferentialFuzzTest, MatchesReferenceBookAcrossSeeds) {
-  for (std::uint64_t seed = 1; seed <= 12; ++seed) {
-    const auto r = test::run_differential<TypeParam>(seed, 20'000);
+  for (std::uint64_t seed = 1; seed <= kSeeds; ++seed) {
+    const auto r = test::run_differential<TypeParam>(seed, kCommands);
     ASSERT_FALSE(r.failure.has_value()) << *r.failure;
-    EXPECT_GT(r.events_checked, 20'000U);
+    EXPECT_GT(r.events_checked, kCommands);
   }
 }
 

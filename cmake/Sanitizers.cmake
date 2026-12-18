@@ -35,4 +35,12 @@ set(_matchbook_san_flags
   -g)
 
 add_compile_options(${_matchbook_san_flags})
+# Lets slow tests (the fuzz suite) shrink their workload under sanitizers.
+add_compile_definitions(MATCHBOOK_SANITIZER_BUILD)
+if("thread" IN_LIST _matchbook_sanitizers AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  # GCC warns that TSan does not model std::atomic_thread_fence. The server only
+  # uses fences for its wake-up handshake; data is passed through acquire/release
+  # atomics, which TSan does check.
+  add_compile_options(-Wno-tsan)
+endif()
 add_link_options(-fsanitize=${MATCHBOOK_SANITIZE})
