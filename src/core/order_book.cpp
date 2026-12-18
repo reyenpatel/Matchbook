@@ -10,5 +10,9 @@ template class OrderBook<BaselineConfig>;
 template class MatchingEngine<BaselineConfig>;
 template class OrderBook<LadderConfig>;
 template class MatchingEngine<LadderConfig>;
+template class OrderBook<PooledConfig>;
+template class MatchingEngine<PooledConfig>;
+template class OrderBook<FastConfig>;
+template class MatchingEngine<FastConfig>;
 
 }  // namespace matchbook

@@ -16,7 +16,7 @@ namespace {
 template <class Config>
 class DifferentialFuzzTest : public ::testing::Test {};
 
-using Configs = ::testing::Types<BaselineConfig, LadderConfig>;
+using Configs = ::testing::Types<BaselineConfig, LadderConfig, PooledConfig, FastConfig>;
 TYPED_TEST_SUITE(DifferentialFuzzTest, Configs);
 
 TYPED_TEST(DifferentialFuzzTest, MatchesReferenceBookAcrossSeeds) {

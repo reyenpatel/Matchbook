@@ -21,6 +21,7 @@
 
 #include "matchbook/allocator.hpp"
 #include "matchbook/events.hpp"
+#include "matchbook/flat_order_index.hpp"
 #include "matchbook/ladder_levels.hpp"
 #include "matchbook/map_levels.hpp"
 #include "matchbook/order.hpp"
@@ -43,6 +44,23 @@ struct LadderConfig {
   using Levels = LadderLevels<S>;
   using Index = StdOrderIndex;
   using Allocator = HeapAllocator;
+};
+
+/// Optimization 2: ladder plus a pooled Order allocator.
+struct PooledConfig {
+  template <Side S>
+  using Levels = LadderLevels<S>;
+  using Index = StdOrderIndex;
+  using Allocator = PoolAllocator;
+};
+
+/// Optimization 3: ladder, pool and an open-addressing order index. The fastest
+/// configuration, used by the server.
+struct FastConfig {
+  template <Side S>
+  using Levels = LadderLevels<S>;
+  using Index = FlatOrderIndex;
+  using Allocator = PoolAllocator;
 };
 
 template <class Config>
@@ -86,7 +104,9 @@ class OrderBook {
 #ifdef MATCHBOOK_CHECK_INVARIANTS
     // Debug builds verify the whole book after every command.
     if (std::string why; !check_invariants(&why)) {
-      std::fprintf(stderr, "matchbook: order book invariant violated: %s\n", why.c_str());
+      (void)std::fputs("matchbook: order book invariant violated: ", stderr);
+      (void)std::fputs(why.c_str(), stderr);
+      (void)std::fputs("\n", stderr);
       std::abort();
     }
 #endif

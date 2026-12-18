@@ -217,6 +217,8 @@ int main(int argc, char** argv) {
   benchmark::AddCustomContext("cxx_flags", MATCHBOOK_CXX_FLAGS);
   matchbook::register_all<matchbook::BaselineConfig>("baseline");
   matchbook::register_all<matchbook::LadderConfig>("ladder");
+  matchbook::register_all<matchbook::PooledConfig>("pooled");
+  matchbook::register_all<matchbook::FastConfig>("fast");
   benchmark::Initialize(&argc, argv);
   if (benchmark::ReportUnrecognizedArguments(argc, argv)) {
     return 1;

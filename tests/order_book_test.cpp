@@ -32,7 +32,7 @@ class OrderBookTest : public ::testing::Test {
   }
 };
 
-using Configs = ::testing::Types<BaselineConfig, LadderConfig>;
+using Configs = ::testing::Types<BaselineConfig, LadderConfig, PooledConfig, FastConfig>;
 TYPED_TEST_SUITE(OrderBookTest, Configs);
 
 TYPED_TEST(OrderBookTest, EmptyBookHasNoTopOfBook) {

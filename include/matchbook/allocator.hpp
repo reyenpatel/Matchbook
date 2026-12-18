@@ -1,7 +1,10 @@
 #pragma once
 
-// Baseline order allocator: plain new/delete on every order.
+// Order allocators.
+//   HeapAllocator: baseline, plain new/delete for every order.
+//   PoolAllocator: free-list pool, no system allocator call on the hot path.
 
+#include "matchbook/object_pool.hpp"
 #include "matchbook/order.hpp"
 
 namespace matchbook {
@@ -14,5 +17,14 @@ class HeapAllocator {
   void deallocate(Order* order) noexcept { delete order; }
 };
 // NOLINTEND(readability-convert-member-functions-to-static)
+
+class PoolAllocator {
+ public:
+  [[nodiscard]] Order* allocate() { return pool_.allocate(); }
+  void deallocate(Order* order) noexcept { pool_.deallocate(order); }
+
+ private:
+  ObjectPool<Order> pool_;
+};
 
 }  // namespace matchbook

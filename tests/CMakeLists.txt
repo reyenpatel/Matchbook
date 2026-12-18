@@ -5,7 +5,8 @@ add_executable(matchbook_tests
   order_book_test.cpp
   matching_test.cpp
   cancel_modify_test.cpp
-  fuzz_test.cpp)
+  fuzz_test.cpp
+  containers_test.cpp)
 
 target_link_libraries(matchbook_tests
   PRIVATE

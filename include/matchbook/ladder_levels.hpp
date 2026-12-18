@@ -106,7 +106,7 @@ class LadderLevels {
       if (i == 0) {
         return kNone;
       }
-      std::size_t pos = i - 1;
+      const std::size_t pos = i - 1;
       std::size_t w = pos / 64;
       std::uint64_t word = bits_[w] & (~std::uint64_t{0} >> (63 - (pos % 64)));
       while (word == 0) {
@@ -118,7 +118,7 @@ class LadderLevels {
       return (w * 64) + 63 - static_cast<std::size_t>(std::countl_zero(word));
     } else {
       // Search upward (higher prices).
-      std::size_t pos = i + 1;
+      const std::size_t pos = i + 1;
       if (pos >= levels_.size()) {
         return kNone;
       }
