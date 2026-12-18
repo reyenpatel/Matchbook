@@ -220,8 +220,8 @@ class OrderBook {
     std::uint32_t count = 0;
     const Order* last = nullptr;
     for (const Order* o = l.head; o != nullptr; o = o->next) {
-      if (o->prev != last || o->level != &l || o->side != side ||
-          o->remaining == 0 || index_.find(o->id) != o) {
+      if (o->prev != last || o->level != &l || o->side != side || o->remaining == 0 ||
+          index_.find(o->id) != o) {
         err = "bad order " + std::to_string(o->id) + " at level " + std::to_string(l.price);
         return false;
       }

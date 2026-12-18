@@ -79,7 +79,9 @@ struct PriceLevel {
   }
 };
 
-inline Price Order::price() const noexcept { return level->price; }
+inline Price Order::price() const noexcept {
+  return level->price;
+}
 
 static_assert(sizeof(Order) == 40);
 
