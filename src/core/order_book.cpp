@@ -8,5 +8,7 @@ namespace matchbook {
 
 template class OrderBook<BaselineConfig>;
 template class MatchingEngine<BaselineConfig>;
+template class OrderBook<LadderConfig>;
+template class MatchingEngine<LadderConfig>;
 
 }  // namespace matchbook

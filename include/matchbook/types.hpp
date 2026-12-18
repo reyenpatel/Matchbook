@@ -106,8 +106,8 @@ static_assert(sizeof(Event) == 64, "Event should fill exactly one 64-byte cache 
 
 /// Configuration for one symbol's book.
 struct SymbolConfig {
-  Price min_price = 1;          ///< Lowest valid limit price, in ticks.
-  Price max_price = 1'000'000;  ///< Highest valid limit price, in ticks.
+  Price min_price = 1;        ///< Lowest valid limit price, in ticks.
+  Price max_price = 100'000;  ///< Highest valid limit price, in ticks.
 };
 
 /// A read-only view of one aggregated price level.

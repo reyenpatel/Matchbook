@@ -31,7 +31,7 @@ class MatchingTest : public ::testing::Test {
   }
 };
 
-using Configs = ::testing::Types<BaselineConfig>;
+using Configs = ::testing::Types<BaselineConfig, LadderConfig>;
 TYPED_TEST_SUITE(MatchingTest, Configs);
 
 TYPED_TEST(MatchingTest, ExactFillRemovesBothOrders) {

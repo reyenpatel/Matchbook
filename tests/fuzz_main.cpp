@@ -72,5 +72,6 @@ int main(int argc, char** argv) {
     }
   }
   bool ok = run_config<matchbook::BaselineConfig>("baseline", opt);
+  ok = ok && run_config<matchbook::LadderConfig>("ladder", opt);
   return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }

@@ -21,6 +21,7 @@
 
 #include "matchbook/allocator.hpp"
 #include "matchbook/events.hpp"
+#include "matchbook/ladder_levels.hpp"
 #include "matchbook/map_levels.hpp"
 #include "matchbook/order.hpp"
 #include "matchbook/order_index.hpp"
@@ -32,6 +33,14 @@ namespace matchbook {
 struct BaselineConfig {
   template <Side S>
   using Levels = MapLevels<S>;
+  using Index = StdOrderIndex;
+  using Allocator = HeapAllocator;
+};
+
+/// Optimization 1: array price ladder instead of std::map.
+struct LadderConfig {
+  template <Side S>
+  using Levels = LadderLevels<S>;
   using Index = StdOrderIndex;
   using Allocator = HeapAllocator;
 };

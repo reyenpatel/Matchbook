@@ -21,7 +21,7 @@ namespace matchbook {
 namespace {
 
 constexpr std::size_t kBatch = 1U << 14U;  // commands timed per iteration
-constexpr SymbolConfig kBenchSymbol{1, 400'000};
+constexpr SymbolConfig kBenchSymbol{1, 200'000};
 constexpr Price kMid = 100'000;
 
 Command limit(OrderId id, Side side, Price price, Quantity qty) {
@@ -216,6 +216,7 @@ int main(int argc, char** argv) {
   benchmark::AddCustomContext("build_type", MATCHBOOK_BUILD_TYPE);
   benchmark::AddCustomContext("cxx_flags", MATCHBOOK_CXX_FLAGS);
   matchbook::register_all<matchbook::BaselineConfig>("baseline");
+  matchbook::register_all<matchbook::LadderConfig>("ladder");
   benchmark::Initialize(&argc, argv);
   if (benchmark::ReportUnrecognizedArguments(argc, argv)) {
     return 1;

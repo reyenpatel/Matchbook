@@ -33,7 +33,7 @@ class CancelModifyTest : public ::testing::Test {
   }
 };
 
-using Configs = ::testing::Types<BaselineConfig>;
+using Configs = ::testing::Types<BaselineConfig, LadderConfig>;
 TYPED_TEST_SUITE(CancelModifyTest, Configs);
 
 TYPED_TEST(CancelModifyTest, CancelRemovesOrderAndEmptyLevel) {
