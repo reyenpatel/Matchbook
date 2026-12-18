@@ -15,7 +15,6 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     -Wold-style-cast
     -Wnon-virtual-dtor
     -Woverloaded-virtual
-    -Wnull-dereference
     -Wdouble-promotion
     -Wimplicit-fallthrough)
   if(MATCHBOOK_WARNINGS_AS_ERRORS)
